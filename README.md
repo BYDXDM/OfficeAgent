@@ -3,9 +3,11 @@
 面向会计/打工人高频办公任务的 AI Agent（不是聊天框：会自己调工具把活干完，并把产物文件直接交给你）。
 目标环境 **Windows 7 SP1 x64**（含 Server 2008 R2 SP1；无外网可离线补全）。
 
-> 当前版本 **0.8.2**。设计方案见 `..\OfficeAgent-设计方案.md`；上手说明见 [新手手册.md](新手手册.md)；给下一个开发 agent 的接手计划见 [下一步优化提示词.md](下一步优化提示词.md)。
+> 当前版本 **0.9.14**（`host\src\MainForm.cs` 与 `installer\officeagent.iss` 为权威版本号）。设计方案见 `..\OfficeAgent-设计方案.md`；上手说明见 [新手手册.md](新手手册.md)；给下一个开发 agent 的接手计划见 [下一步优化提示词.md](下一步优化提示词.md)；安全审计报告见 [SECURITY-AUDIT.md](SECURITY-AUDIT.md)。
 >
 > 近期变化：
+> - **0.9.14**：CLI 控制台接线收敛（真 console / 重定向双路均 UTF-8）；E2E 把会话库/记忆/历史与 config 一并备份还原，不再污染真实会话。
+> - **0.9.x**：技能体系（`skills\*` 清单 + SkillToolBridge 工具投影 + 成功率台账 + 失败换路）；API 密钥按服务商主机分槽 DPAPI 存储、多账号 `模型名#tag` 槽位；伪工具调用（代码块假 function call）识别；frp 打印模板解析与考勤分析；姓名脱敏（模型侧以「员工NN」代称、显示时还原真名）。
 > - **0.8.2**：安全兜底——C 盘文件写/删、删除表格强制弹窗确认（可"始终允许此目录"，盘根除外）；新增受守卫的 `delete_file` 工具；工作区支持选磁盘；安装向导中文化。
 > - **0.8.1**：Excel 弹窗两根因修复（孤儿 styles 部件=「部分内容有问题」、独占读=「文件正在使用」）；模板打开即落在可用表；流水首页汇总速览；预览页「打开源文件所在地」。
 > - **0.8.0**：**带公式工作簿生成**（工资表/增值税台账/流水账三模板 + 自由定制，填数即自动算、改明细汇总联动）+ 内置 Excel 公式大全查询 + 表达不清必须反问的铁律。
@@ -41,14 +43,24 @@ host/      .NET 4.8 主程序（同源码可编 3.5 降级壳 OfficeAgent35.exe�
              agent：AgentLoop（工具循环+收尾跳）/ AgentTools（工具白名单）/ LlmClient
              场景：ReconEngine / MergeEngine / InvoiceEngine
              骨架：MaskEngine / AuditLog / HostGuard / SessionStore / WorkspaceStore / CaretHelper
+             安全兜底：SafetyGuard（三态判定）/ SafetyConfirm（确认桥）/ ConfirmDialog（弹窗）
              UI：MainForm(+partial Recon)、ChatPanel、SetupDialog
-installer/ officeagent.iss（Inno 双 SKU：/DSKU=complete 全离线 或 lite 在线补全）
+installer/ officeagent.iss（Inno 双 SKU：/DSKU=complete 全离线 或 lite 在线补全；per-user 免管理员安装）
 bin/       pdfium.dll（Chromium 109.0.5406，Win7 可用）
-store/     components.ini（组件↔官方源↔SHA256 权威清单）+ wheels 缓存
+store/     components.ini（组件↔官方源↔SHA256 权威清单）+ wheels 缓存（技能依赖，双架构）
 payload/   离线组件仓（KB/.NET4.8/VCRT/Python/LO，大文件不入库，由 tools/download-payload.ps1 重建）
+skills/    python38 技能（acct-tools / bank-recon / docx-report / row-stat / xlsx-ops，main.py 纯标准库）
+templates/ make-ppt 模板等内置资源
 tools/     构建与验证脚本（payload 下载/校验、fixture 生成、VM 辅助）
 tests/     e2e\e2e.ps1（35 用例）+ fixtures + WIN7-VM-验收.md
 ```
+
+## 运行方式与权限
+
+- 安装：Inno per-user（`PrivilegesRequired=lowest`），默认装到 `%LOCALAPPDATA%\OfficeAgent`，装完图标指向 `boot\OfficeAgentBoot.exe`。
+- 日常启动：引导器（.NET 3.5，Win7 零前置）自检环境，组件齐全直接启动主程序 `host\OfficeAgent.exe`（无 4.8 时启降级壳 `OfficeAgent35.exe`）；缺失项只在**集合变化时**提醒一次（BootGate）。
+- 管理员权限：仅在用户主动点「安装缺失组件」且缺失项需要系统级安装（KB/.NET/VC++）时，启动 `boot\OfficeAgentBootAdmin.exe`（requireAdministrator 清单）弹 UAC；拒绝 UAC 则跳过系统组件继续。agent 工具 `repair_environment` 同理走 RepairLauncher。
+- CLI：`build\host\OfficeAgent.exe` 支持 `/recon /merge /invoices /convert /pdftext` 等场景参数与 `/safetytest` 等自测参数（见下节）。注意 `/agenttest` 为真模型自测入口、**会整体关闭安全确认层**，不要用于真实任务（见 SECURITY-AUDIT.md P1-1）。
 
 ## 构建与自测
 
@@ -92,6 +104,14 @@ powershell -NoProfile -STA -ExecutionPolicy Bypass -File tests\e2e\e2e.ps1
 "C:\Program Files (x86)\Inno Setup 6\ISCC.exe" /DSKU=lite installer\officeagent.iss
 "C:\Program Files (x86)\Inno Setup 6\ISCC.exe" /DSKU=complete installer\officeagent.iss
 ```
+
+## 注意事项
+
+- 全部 exe **未签名**（`installer\officeagent.iss` 注释已备注：发布前需 Authenticode 签名），首次运行会有 SmartScreen/AV 提示；UAC 弹窗显示"未知发布者"属预期。
+- `/agenttest`、`/selftest` 等自测入口会显式关闭安全确认层（`SafetyConfirm.AllowAllForTest`），仅限开发自检，勿用于真实文件。
+- `tests\e2e\e2e.ps1` 运行时会备份并还原本机 `config.json` / 会话库 / 记忆 / 历史（`.e2e-backup`），异常中断后的残留备份会在下次运行时自动还原。
+- 用户数据位置：配置与审计在 `%LOCALAPPDATA%\OfficeAgent\`（`config.json` 密钥为 DPAPI 密文、`audit.jsonl` 为 SHA256 哈希链审计日志、引导日志 `logs\`）；产物统一落「下载\表格」。
+- payload 大文件不入 git（`.gitignore` 已排除），断网机随包分发即可，有网机用 `tools\download-payload.ps1` 重建后必须跑 `tools\verify-payload.ps1` 校验。
 
 ## 工程红线（评审必查）
 

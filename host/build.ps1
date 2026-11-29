@@ -91,6 +91,19 @@ $sources += (Join-Path $root "src\PdfTextReader.cs")
   $sources += (Join-Path $root "..\core\src\EnvSafe.cs")
   $sources += (Join-Path $root "..\core\src\BootGate.cs")
   $sources += (Join-Path $root "..\core\src\MiniZip.cs")
+  $sources += (Join-Path $root "..\core\src\AdminVerify.cs")
+
+# P1-3: boot\build.ps1 writes build\gen\AdminHash.g.cs right after building the elevated
+# variant; host embeds the same constant and verifies it before launching UAC. Building
+# host alone (no boot pass) leaves the value empty, which disables the check -- release
+# builds always go through build-all.ps1.
+$genFile = Join-Path $root "..\build\gen\AdminHash.g.cs"
+if (-not (Test-Path $genFile)) {
+  New-Item -ItemType Directory -Force -Path (Split-Path -Parent $genFile) | Out-Null
+  Set-Content -Path $genFile -Encoding ASCII -Value "namespace OfficeAgent.Core { public static class AdminHash { public const string Sha256 = """"; } }"
+  Write-Host "WARN: AdminHash.g.cs missing; wrote empty placeholder (run boot\build.ps1 first for the P1-3 self-check)"
+}
+$sources += $genFile
 
 $cscargs = @()
 $cscargs += "/nologo"

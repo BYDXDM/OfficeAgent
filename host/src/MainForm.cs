@@ -15,7 +15,7 @@ namespace OfficeAgent.Host
 {
     public partial class MainForm : Form
     {
-        const string Version = "0.9.14";
+        const string Version = "0.9.15";
 
         class NavEntry
         {

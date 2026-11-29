@@ -3,6 +3,7 @@
 // 参数为本地已知路径的固定模板，不使用 ShellExecute/Verb（铁律 4）。
 using System;
 using System.IO;
+using OfficeAgent.Core;
 
 namespace OfficeAgent.Host
 {
@@ -13,6 +14,9 @@ namespace OfficeAgent.Host
         {
             string adminExe = Path.Combine(Path.Combine(root, "boot"), "OfficeAgentBootAdmin.exe");
             if (!File.Exists(adminExe)) return "未找到修复器: " + adminExe;
+            // 与 boot 侧同一道自证：安装目录可写，提权前确认 exe 没被替换（P1-3）
+            string bad = AdminVerify.Check(adminExe);
+            if (bad != null) return bad;
             try
             {
                 // 必须带 /ui：引导器新增了"缺失项只提醒一次"闸门（core\src\BootGate.cs），

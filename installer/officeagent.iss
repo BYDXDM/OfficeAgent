@@ -1,4 +1,4 @@
-﻿; OfficeAgent Inno Setup installer script (design doc section 8.3, dual SKU).
+; OfficeAgent Inno Setup installer script (design doc section 8.3, dual SKU).
 ; Build:  ISCC /DSKU=complete officeagent.iss   -> full offline (payload bundled)
 ;         ISCC /DSKU=lite officeagent.iss       -> lite online (boot fetches missing parts)
 ; Inno Setup 6.x; Win7 SP1+; PrivilegesRequired=lowest (per-user, no admin).
@@ -6,8 +6,8 @@
 ; File must be saved as UTF-8 with BOM (Inno requirement for non-ASCII).
 
 #define AppName "OfficeAgent"
-#define AppVersion "0.9.14"
-#define AppVersionNum "0.9.14.0"
+#define AppVersion "0.9.15"
+#define AppVersionNum "0.9.15.0"
 #define AppPublisher "OfficeAgent Project"
 
 [Setup]

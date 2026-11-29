@@ -71,6 +71,9 @@ namespace OfficeAgent.Boot
             string dir = Path.GetDirectoryName(System.Windows.Forms.Application.ExecutablePath);
             string adminExe = Path.Combine(dir, "OfficeAgentBootAdmin.exe");
             if (!File.Exists(adminExe)) return "缺少提权引导器 OfficeAgentBootAdmin.exe";
+            // 安装目录 per-user 可写，提权前先确认这个 exe 还是随包发布的那一份（P1-3）
+            string bad = AdminVerify.Check(adminExe);
+            if (bad != null) return bad;
             try
             {
                 // 必须带 /ui：新版引导器有"缺失项只提醒一次"闸门（core\src\BootGate.cs）。

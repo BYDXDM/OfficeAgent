@@ -1,9 +1,9 @@
 # OfficeAgent 安全审计报告
 
-- **审计对象**：`D:\ai\工作\OfficeAgent\`（仓库快照，代码版本 0.9.14，见 `host\src\MainForm.cs:18` 与 `installer\officeagent.iss:9`）
+- **审计对象**：`D:\ai\工作\OfficeAgent\`（仓库快照，审计时版本 0.9.14，见 `host\src\MainForm.cs:18` 与 `installer\officeagent.iss:9`；P1 三项修复于 0.9.15）
 - **审计日期**：2026-11-07
 - **审计方法**：静态代码审读（boot/core/host 全部 C# 源、Inno 安装脚本、tools/tests PowerShell/Python 脚本、store 组件清单）；payload 离线组件仓（约 1.6G 二进制）仅核对清单与哈希记录，不读内容；未联网、未运行任何仓库内代码。
-- **结论速览**：P0 共 0 项；P1 共 3 项；P2 共 5 项；P3 共 6 项。整体安全设计水平较高（进程启动白名单、SHA256 锁定 payload、SafetyGuard 三态兜底、审计哈希链、DPAPI 密钥），主要缺口集中在**解压类组件未校验哈希**、**自测入口整体关闭安全层**、**未签名 + 提权链**三处。
+- **结论速览**：P0 共 0 项；P1 共 3 项；P2 共 5 项；P3 共 6 项。整体安全设计水平较高（进程启动白名单、SHA256 锁定 payload、SafetyGuard 三态兜底、审计哈希链、DPAPI 密钥），主要缺口集中在**解压类组件未校验哈希**、**自测入口整体关闭安全层**、**未签名 + 提权链**三处。P1 三项已于 2026-11-29（0.9.15）修复，其中 P1-3 只落地哈希自证过渡，Authenticode 签名仍待办（见 P3-3）。
 
 ## 一、系统定位与运行方式（审计背景）
 
@@ -20,7 +20,7 @@
 | P0 | — | — | 无 |
 | P1 | P1-1 | host\src\Program.cs:185-189, host\src\SafetyConfirm.cs:42 | `/agenttest` 等真模型入口整体关闭安全兜底，连系统目录 Deny 都被跳过 ✅ 已修复 |
 | P1 | P1-2 | boot\src\Installer.cs:163-210 | python/LibreOffice/wheels 解压安装不走 SHA256 校验 ✅ 已修复 |
-| P1 | P1-3 | installer\officeagent.iss:19-20, boot\src\BootLaunch.cs:69-86 | 提权 exe 位于 per-user 可写目录且未签名、无自证 |
+| P1 | P1-3 | installer\officeagent.iss:19-20, boot\src\BootLaunch.cs:69-86 | 提权 exe 位于 per-user 可写目录且未签名、无自证 ✅ 已修复（哈希自证过渡，签名待办） |
 | P2 | P2-1 | host\src\AgentTools.cs:373, host\src\LlmClient.cs | http 明文未禁用，LLM 端点可配 http 致密钥明文传输 |
 | P2 | P2-2 | host\src\AgentTools.cs:367-457 | 下载文件无完整性校验、无危险类型警示 |
 | P2 | P2-3 | core\src\ProcRunner.cs:18-20, boot\src\Installer.cs:99-112 | ProgramData 暂存目录校验-复制-执行存在 TOCTOU |
@@ -53,6 +53,7 @@
 - **问题**：普通用户对其安装目录有完全写权限。提权弹窗的可执行体 `{app}\boot\OfficeAgentBootAdmin.exe` 可被同用户的任意进程静默替换；用户看到的是自己熟悉的「OfficeAgent 要装组件」UAC 弹窗（未签名 → 只显示"未知发布者"），批准即以管理员运行替换后的任意代码。
 - **攻击/误操作场景**：机器上已有的低权限恶意软件（浏览器释放物、恶意宏落地的 payload）监控替换 `OfficeAgentBootAdmin.exe` → 等用户（或 agent 工具 `repair_environment`）触发修复 → UAC 一路批准 → 恶意代码获得管理员权限。
 - **修复建议**：① 发布前对全部 exe Authenticode 签名（iss 注释已有计划，建议提级为上线门槛），提权前校验签名/发布者；② 短期零签名替代：启动前对 `OfficeAgentBootAdmin.exe` 计算 SHA256 与随包清单比对（可复用 components.ini 机制），不符即拒绝并告警；③ 中期把提权面收敛为常驻的、安装在管理员保护目录下的最小 broker。
+- **修复记录（2026-11-29，0.9.15，仅 ②）**：新增 `core\src\AdminVerify.cs`，`AdminVerify.Check(exe)` 返回 null=通过，否则返回拒绝文案。清单不落外部文件：`boot\build.ps1` 先写空占位 `build\gen\AdminHash.g.cs`，编出 `OfficeAgentBootAdmin.exe` 后用 `Get-FileHash -Algorithm SHA256` 取实际值回写，再编 `OfficeAgentBoot.exe` 与 host —— 常量随 exe 一起编译进二进制，省掉一份需要同步、也会被同样替换的清单。`boot\src\BootLaunch.cs` 的 `RestartElevated` 与 `host\src\RepairLauncher.cs` 都在 `File.Exists` 之后、`Process.Start` 之前调用 `Check`，不符即返回错误、不弹 UAC。常量长度为 0（单编 host、未跑 boot 生成）时放行，避免开发机自锁；发行版一律走 `build-all.ps1`，不会出现空值。验证：手工编 t.exe 调用 `Check`，正品 admin.exe 返回 ACCEPT，换成 `OfficeAgent.exe` 后返回 REJECT 并给出「提权引导器…与随包记录不一致（可能已被替换），已拒绝提权」；`build-all.ps1` 四产物 exit=0，14 个无头自测全部 exit=0。**残余风险（未消除）**：哈希清单与被校验的 exe 同在 `{localappdata}\OfficeAgent\boot\` 这个普通用户可写目录，同时替换两者仍可绕过 —— 哈希自证只挡「只换 exe」，不替代 ① 签名；① 与 ③ 未做，本机无 Authenticode 证书且 signtool 未安装，自签名对 SmartScreen 零增益，不冒充已签名。
 
 ## 四、P2（应修）
 
@@ -131,5 +132,5 @@
 
 1. 先修 P1-2（几行代码、收益最大：解压类组件复用现成 CheckPayload）。
 2. 再修 P1-1（把 AllowAllForTest 收敛为只跳 Confirm；README 加警示）。
-3. P1-3 与 P3-3 合并推进签名；签名落地前先用哈希自证过渡。
+3. P1-3 与 P3-3 合并推进签名；签名落地前先用哈希自证过渡。→ **2026-11-29（0.9.15）：哈希自证已落地（见四章 P1-3 修复记录）；P3-3 签名仍未做，仍应作为上线门槛。**
 4. P2 各项可随 0.9.x 常规迭代消化；P2-3 的「执行前复检哈希」改动最小、建议随 P1-2 同一版本完成。

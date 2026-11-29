@@ -2,6 +2,8 @@
 // 设计约束：
 //   * 只有本文件注册的 5 个工具；模型给的参数只作数据用，绝不参与任何命令行/shell 构造；
 //   * download_file 出网前经 HostGuard 校验（仅 http/https，拒绝内网/环回/保留地址），每跳重定向复检；
+//     明文 http 只在「已勾选允许内网端点 + 私网/回环」时放行（P2-1）；调用方给了 sha256 就校验后才算落盘成功，
+//     可执行/脚本类扩展名一律改存 <原名>.download，双击不会直接执行（P2-2）；
 //   * read_text_file 只读文本类扩展名，限制大小；原始文件一律只读；
 //   * repair_environment 经 RepairLauncher 启动同包引导器提权变体（UAC 由系统弹）。
 using System;
@@ -102,7 +104,7 @@ namespace OfficeAgent.Host
             string s = "[" +
                 "{\"type\":\"function\",\"function\":{\"name\":\"read_text_file\",\"description\":\"读取本地文件内容（文本类 txt/md/csv/log/json/xml/代码等；也支持 PDF——自动提取文字层；frp 打印模板——解析为表格文本）。xlsx/xls/doc/ppt 请用 convert_document 转换后再读。\",\"parameters\":{\"type\":\"object\",\"properties\":{\"path\":{\"type\":\"string\",\"description\":\"文件的绝对路径\"}},\"required\":[\"path\"]}}}," +
                 "{\"type\":\"function\",\"function\":{\"name\":\"list_directory\",\"description\":\"列出某个文件夹里的文件和子文件夹。\",\"parameters\":{\"type\":\"object\",\"properties\":{\"path\":{\"type\":\"string\",\"description\":\"文件夹的绝对路径\"}},\"required\":[\"path\"]}}}," +
-                "{\"type\":\"function\",\"function\":{\"name\":\"download_file\",\"description\":\"从 http/https 网址下载文件，保存到「下载\\\\表格」目录并返回保存路径。\",\"parameters\":{\"type\":\"object\",\"properties\":{\"url\":{\"type\":\"string\",\"description\":\"下载链接（http/https）\"},\"filename\":{\"type\":\"string\",\"description\":\"可选：保存的文件名\"}},\"required\":[\"url\"]}}}," +
+                "{\"type\":\"function\",\"function\":{\"name\":\"download_file\",\"description\":\"从 http/https 网址下载文件，保存到「下载\\\\表格」目录并返回保存路径。\",\"parameters\":{\"type\":\"object\",\"properties\":{\"url\":{\"type\":\"string\",\"description\":\"下载链接（http/https）\"},\"filename\":{\"type\":\"string\",\"description\":\"可选：保存的文件名\"},\"sha256\":{\"type\":\"string\",\"description\":\"可选：文件的 SHA256 十六进制值，给了就校验，不符则删除并报错\"}},\"required\":[\"url\"]}}}," +
                 "{\"type\":\"function\",\"function\":{\"name\":\"convert_document\",\"description\":\"把 office 文档转格式：doc/docx/ppt/pptx/xls/xlsx 转 pdf，xlsx 转 csv，csv 转 xlsx；frp 打印模板可转 xlsx（按版面坐标重建表格）。\",\"parameters\":{\"type\":\"object\",\"properties\":{\"input\":{\"type\":\"string\",\"description\":\"输入文件绝对路径\"},\"target\":{\"type\":\"string\",\"description\":\"目标格式：pdf 或 csv 或 xlsx\"}},\"required\":[\"input\",\"target\"]}}}," +
                 "{\"type\":\"function\",\"function\":{\"name\":\"create_spreadsheet\",\"description\":\"创建全新的 Excel 表格（.xlsx）。用 csv 参数提供表格内容：标准 CSV 文本，第一行是表头，用 \\n 表示换行。数字会自动识别为数值。path 给文件名（相对路径）时保存到「下载\\\\表格」目录。\",\"parameters\":{\"type\":\"object\",\"properties\":{\"path\":{\"type\":\"string\",\"description\":\"输出的 .xlsx 路径（只给文件名则存到 下载\\\\表格）\"},\"csv\":{\"type\":\"string\",\"description\":\"表格内容（CSV 文本，第一行表头）\"}},\"required\":[\"path\",\"csv\"]}}}," +
                 "{\"type\":\"function\",\"function\":{\"name\":\"create_presentation\",\"description\":\"创建全新的 PPT 演示文稿（.pptx）。用 outline 参数提供每页内容：页与页之间用 ;; 分隔，每页格式为 标题|要点1;要点2;要点3。path 给文件名（相对路径）时保存到「下载\\\\表格」目录。\",\"parameters\":{\"type\":\"object\",\"properties\":{\"path\":{\"type\":\"string\",\"description\":\"输出的 .pptx 路径（只给文件名则存到 下载\\\\表格）\"},\"outline\":{\"type\":\"string\",\"description\":\"每页内容：标题|要点1;要点2 ;; 下一页标题|要点\"}},\"required\":[\"path\",\"outline\"]}}}," +
@@ -143,7 +145,7 @@ namespace OfficeAgent.Host
                     case "read_text_file": return ReadTextFile(GetStr(a, "path"));
                     case "list_directory": return ListDir(GetStr(a, "path"));
                     case "download_file": {
-                        string r1 = DownloadFile(GetStr(a, "url"), GetStr(a, "filename"), cfg, out ok);
+                        string r1 = DownloadFile(GetStr(a, "url"), GetStr(a, "filename"), GetStr(a, "sha256"), cfg, out ok);
                         if (ok && products != null) products.Add(LastProduct);
                         return r1; }
                     case "convert_document": {
@@ -364,7 +366,7 @@ namespace OfficeAgent.Host
 
         // ---------- download_file ----------
 
-        static string DownloadFile(string url, string filename, AppConfig cfg, out bool ok)
+        static string DownloadFile(string url, string filename, string sha256, AppConfig cfg, out bool ok)
         {
             ok = false;
             if (url == null || url.Trim().Length == 0) return "缺少 url 参数";
@@ -373,6 +375,8 @@ namespace OfficeAgent.Host
             if (!lower.StartsWith("http://", StringComparison.Ordinal) && !lower.StartsWith("https://", StringComparison.Ordinal))
                 return "仅支持 http/https 链接";
             // HostGuard：拒绝内网/环回/保留地址（AllowLan 仅企业自建网关显式放行）
+            string plain = HostGuard.CheckPlainHttp(url, cfg != null && cfg.AllowLan);
+            if (plain != null) return "安全守卫拒绝该地址: " + plain;
             string guard = HostGuard.Check(url, cfg != null && cfg.AllowLan);
             if (guard != null) return "安全守卫拒绝该地址: " + guard;
 
@@ -395,6 +399,8 @@ namespace OfficeAgent.Host
                 long total = 0;
                 for (int hop = 0; hop < 4; hop++)
                 {
+                    string pg = HostGuard.CheckPlainHttp(current, cfg != null && cfg.AllowLan);
+                    if (pg != null) return "重定向后安全守卫拒绝: " + pg;
                     string g = HostGuard.Check(current, cfg != null && cfg.AllowLan);
                     if (g != null) return "重定向后安全守卫拒绝: " + g;
                     HttpWebRequest req = (HttpWebRequest)WebRequest.Create(current);
@@ -444,10 +450,35 @@ namespace OfficeAgent.Host
                     }
                     break;
                 }
+                // P2-2 ①：调用方给了期望哈希就先核对，不符直接删掉，绝不留一个"看着没问题"的落地文件。
+                bool hasHash = sha256 != null && sha256.Trim().Length > 0;
+                string hashErr = DownloadSafety.VerifySha256(dst, sha256);
+                if (hashErr != null)
+                {
+                    try { File.Delete(dst); } catch { }
+                    return hashErr;
+                }
+                // P2-2 ②：可执行/脚本类改存 .download —— 卡片上双击不会执行，确认来源后手动去掉后缀即可。
+                bool renamed = false;
+                if (DownloadSafety.IsDangerousExt(dst))
+                {
+                    string safe = dst + ".download";
+                    try
+                    {
+                        if (File.Exists(safe)) File.Delete(safe);
+                        File.Move(dst, safe);
+                        dst = safe;
+                        renamed = true;
+                    }
+                    catch { }
+                }
                 ok = true;
                 LastProduct = dst;
-                AuditLog.Record("file_write", "agent_download " + dst + " (" + total + " bytes)");
-                return "已下载保存到: " + dst + "（" + total + " 字节）";
+                AuditLog.Record("file_write", "agent_download " + dst + " (" + total + " bytes)" + (hasHash ? " sha256_verified" : "") + (renamed ? " risky_ext_renamed" : ""));
+                string done = "已下载保存到: " + dst + "（" + total + " 字节）";
+                if (hasHash) done += "，SHA256 已核对通过";
+                if (renamed) done += "。⚠ 该文件是可执行/脚本类型，已按安全策略改存为 .download 后缀，双击不会执行；确认来源无误后再手动去掉后缀";
+                return done;
             }
             catch (Exception ex)
             {
@@ -681,6 +712,18 @@ namespace OfficeAgent.Host
             return "已生成 PPT（" + slides.Count + " 页）: " + p;
         }
 
+        // 临时目录下的中间产物：直接物理删，不进回收站。
+        static bool IsScratchPath(string path)
+        {
+            try
+            {
+                string tmp = Path.GetFullPath(Path.GetTempPath());
+                string p = Path.GetFullPath(path);
+                return p.StartsWith(tmp, StringComparison.OrdinalIgnoreCase);
+            }
+            catch { return false; }
+        }
+
         // ---------- delete_file ----------
         // 删除单个文件（绝不删目录）。安全兜底：表格文件、系统盘文件、系统关键目录
         // 均经 SafetyConfirm 判定（确认/拒绝）。删除动作**不可逆**，故：
@@ -710,16 +753,25 @@ namespace OfficeAgent.Host
             string safetyErr;
             if (!SafetyConfirm.Ensure(SafetyOp.Delete, p, Current, out safetyErr)) return safetyErr;
 
-            try
+            // P2-5：默认走回收站，用户误删还能找回；只有临时目录里的中间产物才直接物理删
+            //（那是垃圾场，扔进回收站只会污染回收站）。
+            bool scratch = IsScratchPath(p);
+            string delErr = null;
+            if (scratch)
             {
-                File.Delete(p);
+                try { File.Delete(p); }
+                catch (Exception ex) { delErr = ex.Message; }
             }
-            catch (Exception ex)
+            else
             {
-                return "删除失败: " + ex.Message + "（若文件正被 Excel/WPS 打开，请先关闭再试）";
+                delErr = RecycleBin.MoveToRecycleBin(p);
+            }
+            if (delErr != null)
+            {
+                return "删除失败: " + delErr + "（若文件正被 Excel/WPS 打开，请先关闭再试）";
             }
             ok = true;
-            AuditLog.Record("file_delete", "agent_delete " + p + " (" + size + " bytes, mtime=" + mtime + ")");
+            AuditLog.Record("file_delete", "agent_delete " + p + " (" + size + " bytes, mtime=" + mtime + (scratch ? ", purge" : ", recycle") + ")");
             // 若删的是本回合产物，清掉"最近产物"指针，避免附件卡片指向已删文件
             try { if (string.Equals(LastProduct, p, StringComparison.OrdinalIgnoreCase)) LastProduct = ""; } catch { }
             return "已删除文件: " + p + "（原 " + size + " 字节）";

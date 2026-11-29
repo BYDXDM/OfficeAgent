@@ -150,6 +150,26 @@ namespace OfficeAgent.Host
             return false;
         }
 
+        // 自管目录里"删了就有实际损失"的文件：凭据配置、审计链、长期记忆。
+        // 只保护自管根目录下的直接文件 —— 子目录里是缓存/预览/临时产物，删掉无妨。
+        static bool IsSelfProtectedFile(string path)
+        {
+            string dir = "";
+            try
+            {
+                dir = Norm(Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "OfficeAgent"));
+            }
+            catch { return false; }
+            string p = Norm(path);
+            if (p.Length == 0 || dir.Length == 0) return false;
+            string parent = Norm(Path.GetDirectoryName(p) ?? "");
+            if (!string.Equals(parent, dir, StringComparison.OrdinalIgnoreCase)) return false;
+            string name = Path.GetFileName(p).ToLowerInvariant();
+            if (name == "config.json" || name == "memory.json") return true;
+            if (name.StartsWith("audit") && name.EndsWith(".jsonl")) return true;
+            return false;
+        }
+
         // "始终允许"白名单：cfg.SafetyAllowPaths 为分号分隔的目录前缀
         static bool InAllowList(string path, AppConfig cfg)
         {
@@ -197,14 +217,27 @@ namespace OfficeAgent.Host
             // 2) 读 → Allow
             if (op == SafetyOp.Read) { c.Verdict = SafetyVerdict.Allow; return c; }
 
-            // 3) 排除目录（临时/自管）→ Allow
-            if (IsExcluded(c.NormalizedPath)) { c.Verdict = SafetyVerdict.Allow; return c; }
+            // 3) 排除目录（临时/自管）：写放行；删要单独看一眼 ——
+            //    自管目录里躺着 config.json（含 API Key）、audit.jsonl（审计链）、memory.json，
+            //    整体放行等于允许 agent 无确认抹掉自己的凭据与审计痕迹（SECURITY-AUDIT P2-4）。
+            bool del = op == SafetyOp.Delete;
+            if (IsExcluded(c.NormalizedPath))
+            {
+                if (del && IsSelfProtectedFile(c.NormalizedPath))
+                {
+                    c.Verdict = SafetyVerdict.Confirm;
+                    c.Rule = "删除自管配置/审计";
+                    c.Reason = "将删除 OfficeAgent 自身的配置或审计文件：" + Path.GetFileName(c.NormalizedPath) + "（删除后 API Key 配置或审计记录不可恢复）";
+                    return c;
+                }
+                c.Verdict = SafetyVerdict.Allow;
+                return c;
+            }
 
             // 4) 白名单 → Allow
             if (InAllowList(c.NormalizedPath, cfg)) { c.Verdict = SafetyVerdict.Allow; return c; }
 
             // 5) 删表格 / 6) 写删系统盘 → Confirm
-            bool del = op == SafetyOp.Delete;
             bool isTable = IsTableFile(c.NormalizedPath);
             bool sysDrive = IsSystemDrive(c.NormalizedPath);
 

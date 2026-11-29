@@ -3,9 +3,10 @@
 面向会计/打工人高频办公任务的 AI Agent（不是聊天框：会自己调工具把活干完，并把产物文件直接交给你）。
 目标环境 **Windows 7 SP1 x64**（含 Server 2008 R2 SP1；无外网可离线补全）。
 
-> 当前版本 **0.9.15**（`host\src\MainForm.cs` 与 `installer\officeagent.iss` 为权威版本号）。设计方案见 `..\OfficeAgent-设计方案.md`；上手说明见 [新手手册.md](新手手册.md)；给下一个开发 agent 的接手计划见 [下一步优化提示词.md](下一步优化提示词.md)；安全审计报告见 [SECURITY-AUDIT.md](SECURITY-AUDIT.md)。
+> 当前版本 **0.9.16**（`host\src\MainForm.cs` 与 `installer\officeagent.iss` 为权威版本号）。设计方案见 `..\OfficeAgent-设计方案.md`；上手说明见 [新手手册.md](新手手册.md)；给下一个开发 agent 的接手计划见 [下一步优化提示词.md](下一步优化提示词.md)；安全审计报告见 [SECURITY-AUDIT.md](SECURITY-AUDIT.md)。
 >
 > 近期变化：
+> - **0.9.16**：安全整改五项 P2——LLM 端点与下载地址默认拒绝 http 明文（仅「允许内网端点」+私网/回环放行，见 host\src\HostGuard.cs 的 CheckPlainHttp）；download_file 新增可选 sha256 校验，可执行/脚本类落盘一律改存 .download 后缀（host\src\DownloadSafety.cs）；ProgramData 暂存副本在执行前复检哈希（boot\src\Installer.cs 的 RecheckStage）；自管目录里的 config.json / memory.json / audit*.jsonl 删除改为需确认（host\src\SafetyGuard.cs）；delete_file 改走回收站，临时目录除外（host\src\RecycleBin.cs）。签名仍未做，见 SECURITY-AUDIT.md P1-3 / P3-3。
 > - **0.9.15**：安全整改三项 P1——解压类离线组件（python / LibreOffice / wheels）解压前补 SHA256 校验（`boot\src\PayloadHashes.cs`）；`/agenttest` 等自测入口只跳确认、不再跳过系统关键目录的硬拒绝；提权引导器 `OfficeAgentBootAdmin.exe` 增加哈希自证，与随包常量不符即拒绝提权（`core\src\AdminVerify.cs`，清单由 `boot\build.ps1` 编进二进制）。签名仍未做，见 `SECURITY-AUDIT.md` P1-3 / P3-3。
 > - **0.9.14**：CLI 控制台接线收敛（真 console / 重定向双路均 UTF-8）；E2E 把会话库/记忆/历史与 config 一并备份还原，不再污染真实会话。
 > - **0.9.x**：技能体系（`skills\*` 清单 + SkillToolBridge 工具投影 + 成功率台账 + 失败换路）；API 密钥按服务商主机分槽 DPAPI 存储、多账号 `模型名#tag` 槽位；伪工具调用（代码块假 function call）识别；frp 打印模板解析与考勤分析；姓名脱敏（模型侧以「员工NN」代称、显示时还原真名）。

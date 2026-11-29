@@ -384,6 +384,9 @@ namespace OfficeAgent.Host
                 return;
             }
             if (url.Length == 0) { lblResult.ForeColor = Color.FromArgb(178, 58, 58); lblResult.Text = "服务地址为空；若要离线使用请清空密钥后保存"; return; }
+            // P2-1：明文 http 只对「已勾选允许内网端点 + 私网/回环地址」放行，公网 http 一律拒。
+            string plain = HostGuard.CheckPlainHttp(url, chkLan.Checked);
+            if (plain != null) { lblResult.ForeColor = Color.FromArgb(178, 58, 58); lblResult.Text = plain; return; }
             string guard = HostGuard.Check(url, chkLan.Checked);
             if (guard != null) { lblResult.ForeColor = Color.FromArgb(178, 58, 58); lblResult.Text = guard; return; }
             if (cmbModel.Text.Trim().Length == 0) { lblResult.ForeColor = Color.FromArgb(178, 58, 58); lblResult.Text = "请先获取并选择模型"; return; }

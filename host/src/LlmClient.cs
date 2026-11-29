@@ -182,6 +182,8 @@ namespace OfficeAgent.Host
             string current = url;
             for (int hop = 0; hop < 3; hop++)
             {
+                string plainErr = HostGuard.CheckPlainHttp(current, AllowLan);
+                if (plainErr != null) throw new InvalidOperationException("安全守卫：" + plainErr);
                 string guardErr = HostGuard.Check(current, AllowLan);
                 if (guardErr != null) throw new InvalidOperationException("安全守卫：" + guardErr);
                 HttpWebRequest req = Request(current, method, ApiKey, timeoutMs);
@@ -530,6 +532,8 @@ namespace OfficeAgent.Host
                 LastRequestBody = body.ToString();
 
                 string url = BaseUrl + "/chat/completions";
+                string plainErr = HostGuard.CheckPlainHttp(url, AllowLan);
+                if (plainErr != null) { err = "安全守卫：" + plainErr; return null; }
                 string guardErr = HostGuard.Check(url, AllowLan);
                 if (guardErr != null) { err = "安全守卫：" + guardErr; return null; }
 
@@ -603,6 +607,8 @@ namespace OfficeAgent.Host
                 body.Append("\"temperature\":0.3,\"max_tokens\":4096,\"stream\":true}");
 
                 string url = BaseUrl + "/chat/completions";
+                string plainErr = HostGuard.CheckPlainHttp(url, AllowLan);
+                if (plainErr != null) throw new InvalidOperationException("安全守卫：" + plainErr);
                 string guardErr = HostGuard.Check(url, AllowLan);
                 if (guardErr != null) throw new InvalidOperationException("安全守卫：" + guardErr);
 

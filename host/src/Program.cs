@@ -1537,6 +1537,99 @@ namespace OfficeAgent.Host
                 if (!ok) failed++;
                 Console.WriteLine((ok ? "[OK]  " : "[FAIL] ") + c[0] + "  allowLan=" + c[1] + "  => " + verdict + (r == null ? "" : "  (" + r + ")"));
             }
+            // P2-1 明文 http：https 一律放行；http 只在「勾了允许内网端点 + 私网/回环」时放行，
+            // 公网 http 即使勾了内网也拒——那是唯一会把 API Key 与整段对话明文送到链路上的形态。
+            string[][] plain = new string[][] {
+                new string[] { "https://api.example.com/v1",  "false", "ALLOW" },
+                new string[] { "http://api.example.com/v1",   "false", "REJECT" },
+                new string[] { "http://1.1.1.1/v1",           "true",  "REJECT" },
+                new string[] { "http://127.0.0.1:11434/v1",   "false", "REJECT" },
+                new string[] { "http://127.0.0.1:11434/v1",   "true",  "ALLOW" },
+                new string[] { "http://localhost:8080/v1",    "true",  "ALLOW" },
+                new string[] { "http://192.168.1.10:8000/v1", "true",  "ALLOW" },
+                new string[] { "https://192.168.1.10/v1",     "false", "ALLOW" }
+            };
+            foreach (string[] c in plain)
+            {
+                string r = HostGuard.CheckPlainHttp(c[0], c[1] == "true");
+                string verdict = r == null ? "ALLOW" : "REJECT";
+                bool ok = verdict == c[2];
+                if (!ok) failed++;
+                Console.WriteLine((ok ? "[OK]  " : "[FAIL] ") + "plain " + c[0] + "  allowLan=" + c[1] + "  => " + verdict + (r == null ? "" : "  (" + r + ")"));
+            }
+            // P2-2 下载落盘：危险扩展名识别 + SHA256 校验（独立类 DownloadSafety，可无头回归）。
+            string[][] extCases = new string[][] {
+                new string[] { "setup.exe",  "true" },
+                new string[] { "SETUP.EXE",  "true" },
+                new string[] { "x.bat",      "true" },
+                new string[] { "x.ps1",      "true" },
+                new string[] { "报表.xlsx",  "false" },
+                new string[] { "notes",      "false" },
+                new string[] { "a.xlsx.exe", "true" }
+            };
+            foreach (string[] c in extCases)
+            {
+                bool got = DownloadSafety.IsDangerousExt(c[0]);
+                bool ok = got == (c[1] == "true");
+                if (!ok) failed++;
+                Console.WriteLine((ok ? "[OK]  " : "[FAIL] ") + "dangerous " + c[0] + " => " + got);
+            }
+            string tmpDl = Path.Combine(Path.GetTempPath(), "oa_dltest_" + Guid.NewGuid().ToString("n") + ".bin");
+            try
+            {
+                File.WriteAllBytes(tmpDl, new byte[] { 0x61, 0x62, 0x63 });
+                // "abc" 的 SHA256 是公开固定值，写死才能防实现被悄悄改坏。
+                string abcHash = "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad";
+                string h = DownloadSafety.HashFileHex(tmpDl);
+                bool okH = h == abcHash;
+                if (!okH) failed++;
+                Console.WriteLine((okH ? "[OK]  " : "[FAIL] ") + "hash abc => " + h);
+                bool okPass = DownloadSafety.VerifySha256(tmpDl, abcHash.ToUpperInvariant()) == null;
+                if (!okPass) failed++;
+                Console.WriteLine((okPass ? "[OK]  " : "[FAIL] ") + "verify correct（大写也应通过）");
+                bool okSkip = DownloadSafety.VerifySha256(tmpDl, "") == null;
+                if (!okSkip) failed++;
+                Console.WriteLine((okSkip ? "[OK]  " : "[FAIL] ") + "verify empty => skip");
+                string bad = DownloadSafety.VerifySha256(tmpDl, new string('0', 64));
+                bool okBad = bad != null;
+                if (!okBad) failed++;
+                Console.WriteLine((okBad ? "[OK]  " : "[FAIL] ") + "verify wrong => " + (bad == null ? "null" : "REJECT"));
+            }
+            finally
+            {
+                try { if (File.Exists(tmpDl)) File.Delete(tmpDl); } catch { }
+            }
+            // P2-4：自管目录里的配置/审计文件删除必须 Confirm（此前整目录豁免 = 无确认）。
+            string selfDir = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "OfficeAgent");
+            string[][] selfCases = new string[][] {
+                new string[] { Path.Combine(selfDir, "config.json"),              "Confirm" },
+                new string[] { Path.Combine(selfDir, "audit.jsonl"),             "Confirm" },
+                new string[] { Path.Combine(selfDir, "memory.json"),             "Confirm" },
+                new string[] { Path.Combine(selfDir, "preview.png"),             "Allow" },
+                new string[] { Path.Combine(Path.Combine(selfDir, "cache"), "x.json"), "Allow" }
+            };
+            foreach (string[] c in selfCases)
+            {
+                SafetyCheck sc = SafetyGuard.Classify(SafetyOp.Delete, c[0], null);
+                string v = sc.Verdict == SafetyVerdict.Confirm ? "Confirm" : (sc.Verdict == SafetyVerdict.Allow ? "Allow" : "Deny");
+                bool ok = v == c[1];
+                if (!ok) failed++;
+                Console.WriteLine((ok ? "[OK]  " : "[FAIL] ") + "self-delete " + Path.GetFileName(c[0]) + " => " + v + (sc.Reason == null ? "" : "  (" + sc.Reason + ")"));
+            }
+            // P2-5：删除走回收站（临时目录除外）。这里直接验 RecycleBin 本身能移走文件。
+            string rbFile = Path.Combine(Path.GetTempPath(), "oa_rbtest_" + Guid.NewGuid().ToString("n") + ".txt");
+            try
+            {
+                File.WriteAllText(rbFile, "recycle bin probe");
+                string rbErr = RecycleBin.MoveToRecycleBin(rbFile);
+                bool okRb = rbErr == null && !File.Exists(rbFile);
+                if (!okRb) failed++;
+                Console.WriteLine((okRb ? "[OK]  " : "[FAIL] ") + "recycle bin => " + (rbErr == null ? "moved" : rbErr));
+            }
+            finally
+            {
+                try { if (File.Exists(rbFile)) File.Delete(rbFile); } catch { }
+            }
             Console.WriteLine(failed == 0 ? "ALL PASS" : (failed + " FAILED"));
             return failed == 0 ? 0 : 2;
         }

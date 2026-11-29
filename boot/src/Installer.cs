@@ -98,6 +98,8 @@ namespace OfficeAgent.Boot
             if (miss != null) return miss;
             Directory.CreateDirectory(ProcRunner.StageDir);
             File.Copy(src, ProcRunner.StageMsu, true);
+            string stageMiss = RecheckStage(src, ProcRunner.StageMsu, sha256);
+            if (stageMiss != null) return stageMiss;
             int code = ProcRunner.RunWusaMsuStage();
             return InterpretInstallExit(code);
         }
@@ -109,6 +111,8 @@ namespace OfficeAgent.Boot
             if (miss != null) return miss;
             Directory.CreateDirectory(ProcRunner.StageDir);
             File.Copy(src, ProcRunner.StageExe, true);
+            string stageMiss = RecheckStage(src, ProcRunner.StageExe, sha256);
+            if (stageMiss != null) return stageMiss;
             int code = ProcRunner.RunStageExe(whitelistId);
             return InterpretInstallExit(code);
         }
@@ -140,6 +144,33 @@ namespace OfficeAgent.Boot
             if (code == ProcRunner.ExitTimeout) return "安装超时被终止";
             if (code == -2145124329) return "安装失败 0x80242017：需先装服务堆栈更新 KB3020369（正常会自动先装，请重试）";
             return "安装器退出码 " + code + "（0x" + (code < 0 ? (code + 4294967296L) : code).ToString("x8") + "）";
+        }
+
+        // 暂存副本执行前复检（P2-3 TOCTOU）：ProgramData\OfficeAgent\stage 对本机其他进程可写，
+        // File.Copy 完成到安装器启动之间存在替换窗口。清单给了哈希就用清单值，没给就以源文件实际哈希为准。
+        static string RecheckStage(string src, string stagePath, string sha256)
+        {
+            string want = (sha256 != null && sha256.Length > 0) ? sha256 : HashFileHex(src);
+            if (want.Length == 0) return null;
+            if (VerifySha256(stagePath, want)) return null;
+            try { File.Delete(stagePath); } catch { }
+            return "暂存副本 SHA256 与源不符（可能被中途替换），已删除并拒绝执行: " + Path.GetFileName(stagePath);
+        }
+
+        static string HashFileHex(string file)
+        {
+            try
+            {
+                using (SHA256Managed sha = new SHA256Managed())
+                using (FileStream fs = File.OpenRead(file))
+                {
+                    byte[] hash = sha.ComputeHash(fs);
+                    StringBuilder sb = new StringBuilder(hash.Length * 2);
+                    foreach (byte b in hash) sb.Append(b.ToString("x2"));
+                    return sb.ToString();
+                }
+            }
+            catch { return ""; }
         }
 
         static bool VerifySha256(string file, string expected)

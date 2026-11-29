@@ -50,6 +50,50 @@ namespace OfficeAgent.Host
             return null;
         }
 
+        // 明文 http 的附加约束（P2-1）。https 直接放行；http 只在用户已勾选「允许内网端点」
+        // 且目标确为私网/环回时放行——那是本地模型与内网网关的唯一合理场景。
+        // 公网 http 一律拒绝：API Key 与全部会话内容会以明文经链路传输。
+        // 返回 null = 放行；否则为拒绝原因。
+        public static string CheckPlainHttp(string url, bool allowPrivate)
+        {
+            if (url == null || url.Trim().Length == 0) return "URL 为空";
+            Uri uri;
+            try { uri = new Uri(url.Trim()); }
+            catch { return "URL 无法解析"; }
+            if (string.Equals(uri.Scheme, "https", StringComparison.OrdinalIgnoreCase)) return null;
+            if (!string.Equals(uri.Scheme, "http", StringComparison.OrdinalIgnoreCase)) return "仅允许 http/https";
+            if (!allowPrivate)
+                return "拒绝明文 http 端点（API Key 与对话内容会明文出网）。本地模型或内网网关请先在设置里勾选「允许内网端点」，并只使用私网或回环地址";
+            if (!IsPrivateHost(uri.Host))
+                return "拒绝公网明文 http 端点 " + uri.Host + "（内容会明文出网），公网请改用 https";
+            return null;
+        }
+
+        // 主机名解析出的每个地址都必须是私网/环回/链路本地才返回 true。
+        static bool IsPrivateHost(string host)
+        {
+            if (host == null || host.Length == 0) return false;
+            if (host.StartsWith("[")) host = host.Trim('[', ']');
+            string h = host.ToLowerInvariant();
+            if (h == "localhost" || h.EndsWith(".localhost")) return true;
+            IPAddress ip;
+            if (IPAddress.TryParse(h, out ip))
+            {
+                string r;
+                return IsPrivateOrReserved(ip, out r);
+            }
+            IPAddress[] addrs;
+            try { addrs = Dns.GetHostAddresses(h); }
+            catch { return false; }
+            if (addrs == null || addrs.Length == 0) return false;
+            foreach (IPAddress a in addrs)
+            {
+                string r;
+                if (!IsPrivateOrReserved(a, out r)) return false;
+            }
+            return true;
+        }
+
         public static bool IsPrivateOrReserved(IPAddress ip, out string reason)
         {
             reason = "";

@@ -18,7 +18,7 @@
 | 级别 | 编号 | 位置 | 问题 |
 |---|---|---|---|
 | P0 | — | — | 无 |
-| P1 | P1-1 | host\src\Program.cs:185-189, host\src\SafetyConfirm.cs:42 | `/agenttest` 等真模型入口整体关闭安全兜底，连系统目录 Deny 都被跳过 |
+| P1 | P1-1 | host\src\Program.cs:185-189, host\src\SafetyConfirm.cs:42 | `/agenttest` 等真模型入口整体关闭安全兜底，连系统目录 Deny 都被跳过 ✅ 已修复 |
 | P1 | P1-2 | boot\src\Installer.cs:163-210 | python/LibreOffice/wheels 解压安装不走 SHA256 校验 ✅ 已修复 |
 | P1 | P1-3 | installer\officeagent.iss:19-20, boot\src\BootLaunch.cs:69-86 | 提权 exe 位于 per-user 可写目录且未签名、无自证 |
 | P2 | P2-1 | host\src\AgentTools.cs:373, host\src\LlmClient.cs | http 明文未禁用，LLM 端点可配 http 致密钥明文传输 |
@@ -36,6 +36,8 @@
 - **问题**：`/agenttest` 不是纯单测——它是接真模型、真工具、真文件系统的 agent 循环（README「构建与自测」一节有文档）。该开关下 `delete_file`、`download_file`、产物写入对**任何路径**（包括 `C:\Windows`）零确认零拒绝执行。
 - **攻击/误操作场景**：用户按 README 用 `/agenttest "整理 D:\报表"` 跑真实任务；模型幻觉或被读入的文档内容提示注入 → `delete_file` 删掉任意文件、产物写到任意目录，无任何拦截；若从管理员终端启动则以管理员权限执行。
 - **修复建议**：① 把「跳过」拆成两档：自测允许跳过 **Confirm**（无人值守），但 **Deny（系统关键目录）永不跳过**——把 `AllowAllForTest` 检查移到 `Classify` 之后、仅吞掉 Confirm 分支；② `/agenttest` 增加显式确认参数（如 `/agenttest --unsafe` 才放行）或在输出头部打印醒目警告；③ 将 README 中 `/agenttest` 标注为「危险：跳过安全兜底」。
+- **修复记录（2026-11-29，0.9.15）**：按 ① 落地——`SafetyConfirm.Ensure` 里 `AllowAllForTest` 的检查从方法第一行移到 `Classify` 之后、`Deny` 分支之下，只吞 Confirm 分支，放行时记一条 `safety_test-allow` 审计；`Program.cs` 与 `SafetyConfirm.cs` 的注释同步改成「只跳 Confirm」；README 两处 `/agenttest` 警示改写为准确描述。③ 的措辞随之落地（不再说「整体关闭安全确认层」）。②（`--unsafe` 参数）未做：Deny 已无法被跳过，自测入口无人值守的价值高于再加一道开关。
+- **回归用例**：`/safetytest` 新增两条——`AllowAllForTest 不跳过 Deny（系统关键目录仍拒绝）`、`AllowAllForTest 跳过 Confirm（系统盘写无人值守放行）`，实测 `safetytest ALL PASS`。
 
 ### P1-2 解压类离线组件不走 SHA256 校验（payload 投毒面）
 

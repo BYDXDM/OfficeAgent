@@ -12,7 +12,8 @@
 //   ShowDialog（会自建消息泵，行为不可预期）。
 //
 // 安全默认：Ask == null（CLI/无界面）→ Confirm 一律按拒绝处理。
-// 唯一例外是自测入口显式设置 AllowAllForTest（仅 Program.cs 自测使用）。
+// 唯一例外是自测入口显式设置 AllowAllForTest（仅 Program.cs 自测使用）——它只跳过
+// "等人确认"这一步，系统关键目录的 Deny 照样拦（见 Ensure 里的判定顺序）。
 //
 // 红线：C# 3.0 语法。
 using System;
@@ -28,8 +29,9 @@ namespace OfficeAgent.Host
         // null = 无界面。
         public static Func<string, string, string, int> Ask = null;
 
-        // 仅自测/CLI 自检入口置 true，跳过一切判定（不弹窗、不拒绝）。
-        // 生产 CLI 不设置它——那正是"CLI 自动拒绝"的体现。
+        // 仅自测/CLI 自检入口置 true：跳过 Confirm（无人值守，不弹窗），
+        // **不跳过 Deny**——系统关键目录永远拒绝，否则 /agenttest 跑起来连
+        // Windows 目录都能删。生产 CLI 不设置它，那正是"CLI 自动拒绝"的体现。
         public static bool AllowAllForTest = false;
 
         // 测试钩子：置 false 时"始终允许"只改内存不落盘（/safetytest 用，避免污染真实 config.json）。
@@ -39,11 +41,12 @@ namespace OfficeAgent.Host
         public static bool Ensure(SafetyOp op, string path, AppConfig cfg, out string err)
         {
             err = null;
-            if (AllowAllForTest) return true;
 
             SafetyCheck c = SafetyGuard.Classify(op, path, cfg);
             if (c.Verdict == SafetyVerdict.Allow) return true;
 
+            // Deny 先于 AllowAllForTest：自测入口只放行"需要人确认"的那部分，
+            // 系统关键目录的硬拒绝任何入口都不跳过。
             if (c.Verdict == SafetyVerdict.Deny)
             {
                 Record("deny", op, c, "");
@@ -52,6 +55,12 @@ namespace OfficeAgent.Host
             }
 
             // ---- Confirm ----
+            if (AllowAllForTest)
+            {
+                Record("test-allow", op, c, "");
+                return true;
+            }
+
             string allowDir = AllowDirOf(c.NormalizedPath);
             if (Ask == null)
             {

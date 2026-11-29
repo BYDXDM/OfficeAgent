@@ -1,4 +1,4 @@
-﻿// OfficeAgent 主程序入口（.NET Framework 4.8 / Win7 SP1+）
+// OfficeAgent 主程序入口（.NET Framework 4.8 / Win7 SP1+）
 // 参数：/selftest  控制台输出环境检测后退出（M0 冒烟用）
 //       /convert <in> <pdf|csv|xlsx>            无头转换（三级总线）
 //       /renderpdf <in.pdf> <out.png>           无头渲染（pdfium）
@@ -178,7 +178,9 @@ namespace OfficeAgent.Host
                 AuditLog.Record("app_start", "cli");
             }
 
-            // 自测/诊断入口跳过安全兜底：它们本就写临时目录，且必须能无人值守跑完。
+            // 自测/诊断入口跳过"等人确认"：它们本就写临时目录，且必须能无人值守跑完。
+            // 只跳过 Confirm，**不跳过 Deny**——系统关键目录（Windows / Program Files /
+            // ProgramData）的硬拒绝照样生效，见 SafetyConfirm.Ensure 的判定顺序。
             // 注意**不覆盖** /recon、/merge、/invoices、/convert 等"真实 CLI 功能"——
             // 那些不走 AgentTools，本就不受影响；而 /agenttest 之类的 agent 直跑仍走
             // 同一判定逻辑，这里显式放行以免无人值守时被"确认"卡住。
@@ -1314,6 +1316,17 @@ namespace OfficeAgent.Host
             bool ok6 = SafetyConfirm.Ensure(SafetyOp.Write, PJoin(sysRoot, "rootfile.xlsx"), cfg5, out e6);
             check("盘根不提供「始终允许」（r=2 退化为不放行）", !ok6);
             SafetyConfirm.Ask = null;
+
+            // ---- 回归 P1-1：AllowAllForTest 的边界 ----
+            // 自测入口只该跳过"等人确认"，系统关键目录的 Deny 任何入口都不跳过；
+            // 曾经它是 Ensure 的第一行，/agenttest 跑起来连 Windows 目录都能删。
+            SafetyConfirm.AllowAllForTest = true;
+            string e7;
+            bool ok7 = SafetyConfirm.Ensure(SafetyOp.Write, PJoin(sysRoot, "Windows", "x.txt"), cfg5, out e7);
+            check("AllowAllForTest 不跳过 Deny（系统关键目录仍拒绝）", !ok7);
+            bool ok8 = SafetyConfirm.Ensure(SafetyOp.Write, PJoin(sysRoot, "oa_confirm_probe.xlsx"), cfg5, out e7);
+            check("AllowAllForTest 跳过 Confirm（系统盘写无人值守放行）", ok8);
+            SafetyConfirm.AllowAllForTest = false;
 
             // ---- delete_file 工具 ----
             SafetyConfirm.AllowAllForTest = true;   // 只测删除机制本身，绕过弹窗

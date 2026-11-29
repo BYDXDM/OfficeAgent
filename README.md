@@ -60,7 +60,7 @@ tests/     e2e\e2e.ps1（35 用例）+ fixtures + WIN7-VM-验收.md
 - 安装：Inno per-user（`PrivilegesRequired=lowest`），默认装到 `%LOCALAPPDATA%\OfficeAgent`，装完图标指向 `boot\OfficeAgentBoot.exe`。
 - 日常启动：引导器（.NET 3.5，Win7 零前置）自检环境，组件齐全直接启动主程序 `host\OfficeAgent.exe`（无 4.8 时启降级壳 `OfficeAgent35.exe`）；缺失项只在**集合变化时**提醒一次（BootGate）。
 - 管理员权限：仅在用户主动点「安装缺失组件」且缺失项需要系统级安装（KB/.NET/VC++）时，启动 `boot\OfficeAgentBootAdmin.exe`（requireAdministrator 清单）弹 UAC；拒绝 UAC 则跳过系统组件继续。agent 工具 `repair_environment` 同理走 RepairLauncher。
-- CLI：`build\host\OfficeAgent.exe` 支持 `/recon /merge /invoices /convert /pdftext` 等场景参数与 `/safetytest` 等自测参数（见下节）。注意 `/agenttest` 为真模型自测入口、**会整体关闭安全确认层**，不要用于真实任务（见 SECURITY-AUDIT.md P1-1）。
+- CLI：`build\host\OfficeAgent.exe` 支持 `/recon /merge /invoices /convert /pdftext` 等场景参数与 `/safetytest` 等自测参数（见下节）。注意 `/agenttest` 为真模型自测入口、**会跳过安全确认（Confirm）环节**——模型可无人值守地写系统盘，但系统关键目录（Windows / Program Files / ProgramData）的硬拒绝仍然生效。不要用于真实任务（见 SECURITY-AUDIT.md P1-1）。
 
 ## 构建与自测
 
@@ -108,7 +108,7 @@ powershell -NoProfile -STA -ExecutionPolicy Bypass -File tests\e2e\e2e.ps1
 ## 注意事项
 
 - 全部 exe **未签名**（`installer\officeagent.iss` 注释已备注：发布前需 Authenticode 签名），首次运行会有 SmartScreen/AV 提示；UAC 弹窗显示"未知发布者"属预期。
-- `/agenttest`、`/selftest` 等自测入口会显式关闭安全确认层（`SafetyConfirm.AllowAllForTest`），仅限开发自检，勿用于真实文件。
+- `/agenttest`、`/selftest` 等自测入口会显式置 `SafetyConfirm.AllowAllForTest`，它**只跳过 Confirm**（无人值守不弹窗），系统关键目录的 Deny 不会被跳过。仍仅限开发自检，勿用于真实文件。
 - `tests\e2e\e2e.ps1` 运行时会备份并还原本机 `config.json` / 会话库 / 记忆 / 历史（`.e2e-backup`），异常中断后的残留备份会在下次运行时自动还原。
 - 用户数据位置：配置与审计在 `%LOCALAPPDATA%\OfficeAgent\`（`config.json` 密钥为 DPAPI 密文、`audit.jsonl` 为 SHA256 哈希链审计日志、引导日志 `logs\`）；产物统一落「下载\表格」。
 - payload 大文件不入 git（`.gitignore` 已排除），断网机随包分发即可，有网机用 `tools\download-payload.ps1` 重建后必须跑 `tools\verify-payload.ps1` 校验。

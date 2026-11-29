@@ -19,7 +19,7 @@
 |---|---|---|---|
 | P0 | — | — | 无 |
 | P1 | P1-1 | host\src\Program.cs:185-189, host\src\SafetyConfirm.cs:42 | `/agenttest` 等真模型入口整体关闭安全兜底，连系统目录 Deny 都被跳过 |
-| P1 | P1-2 | boot\src\Installer.cs:163-210 | python/LibreOffice/wheels 解压安装不走 SHA256 校验 |
+| P1 | P1-2 | boot\src\Installer.cs:163-210 | python/LibreOffice/wheels 解压安装不走 SHA256 校验 ✅ 已修复 |
 | P1 | P1-3 | installer\officeagent.iss:19-20, boot\src\BootLaunch.cs:69-86 | 提权 exe 位于 per-user 可写目录且未签名、无自证 |
 | P2 | P2-1 | host\src\AgentTools.cs:373, host\src\LlmClient.cs | http 明文未禁用，LLM 端点可配 http 致密钥明文传输 |
 | P2 | P2-2 | host\src\AgentTools.cs:367-457 | 下载文件无完整性校验、无危险类型警示 |
@@ -43,6 +43,7 @@
 - **问题**：KB/EXE 走 `CheckPayload`（源哈希强校验后才复制执行），而同批分发的解压类组件完全绕过校验；zip 本身有 CRC+CRC 与 zip-slip 防护（`boot\src\Unzip.cs`），但那只能发现传输损坏，防不了**内容被替换**。
 - **攻击/误操作场景**：分发链路任意一环（打包机、U 盘拷贝、网盘中转）被篡改 `python-3.8.10-embed-*.zip` / LibreOffice zip / 某个 .whl → 引导器照常解包 → 全部技能代码运行在被替换的 Python/依赖库之上（导入钩子任意代码执行）；lo76 目录混入第二个 zip 时 `zips[0]` 选中哪个不可控。
 - **修复建议**：① `UnpackPy38/UnpackLo76` 与 MSU 同样走 `CheckPayload`（哈希已在 components.ini，零成本）；② 生成 `store\wheels.ini`（文件名+SHA256，可由 wheels-requirements 下载脚本顺手导出），`InstallWheels` 解压前逐个校验；③ lo76 按精确文件名取包（与 ini 对应），拒绝多包/缺包歧义。
+- **修复记录（2026-11-29，0.9.15）**：新增 `boot\src\PayloadHashes.cs` 集中登记三个 zip 常量与 22 个 wheel 的 SHA256（`WheelHash(name)` 查表，未命中返回 null）；`UnpackPy38`/`UnpackLo76` 改走现成 `CheckPayload`；`InstallWheels` 解压前逐个查表校验，未登记或哈希不符一律拒绝解压并在 `firstErr` 里报出；`UnpackLo76` 改为按精确文件名 `PayloadHashes.Lo76File` 取包，目录内出现其他 zip 时拒绝，而非按 `Directory.GetFiles` 的未定义顺序挑第一个。② 用代码内常量表代替外部 wheels.ini，省掉一份需要同步的清单文件，`boot\build.ps1` 已登记新源文件。验证：`Get-FileHash` 实测 22 个 whl + 3 个 zip 与登记值逐一比对全部一致，`build-all.ps1` 四产物编译通过。
 
 ### P1-3 提权链落在 per-user 可写目录且无签名自证（本地提权面）
 

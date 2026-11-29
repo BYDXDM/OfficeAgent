@@ -164,7 +164,9 @@ namespace OfficeAgent.Boot
         {
             string arch = EnvDetect.Is64OS() ? "python-3.8.10-embed-amd64.zip" : "python-3.8.10-embed-win32.zip";
             string zip = PayloadPath(root, "payload/py38/" + arch);
-            if (!File.Exists(zip)) return "离线载荷缺失: payload\\py38\\" + arch;
+            string expect = EnvDetect.Is64OS() ? PayloadHashes.Py38Amd64 : PayloadHashes.Py38Win32;
+            string miss = CheckPayload(zip, expect);
+            if (miss != null) return miss;
             string target = Path.Combine(Path.Combine(root, "runtime"), "py38");
             string err = Unzip.Extract(zip, target, 180000);
             if (err != null) return err;
@@ -179,8 +181,14 @@ namespace OfficeAgent.Boot
             if (!Directory.Exists(dir)) return "离线载荷缺失: payload\\lo76（M1 组件，暂可跳过）";
             string[] zips = Directory.GetFiles(dir, "*.zip");
             if (zips.Length == 0) return "payload\\lo76 下没有 zip（M1 组件，暂可跳过）";
+            // 精确文件名取包：多包时 GetFiles 顺序未定义，混入的 zip 可能被选中执行
+            string zip = Path.Combine(dir, PayloadHashes.Lo76File);
+            if (!File.Exists(zip))
+                return "payload\\lo76 缺少 " + PayloadHashes.Lo76File + "（目录内有 " + zips.Length + " 个其他 zip，拒绝解压）";
+            string miss = CheckPayload(zip, PayloadHashes.Lo76);
+            if (miss != null) return miss;
             string target = Path.Combine(root, "lo76");
-            return Unzip.Extract(zips[0], target, 600000);
+            return Unzip.Extract(zip, target, 600000);
         }
 
         // 技能依赖：把 store\wheels 下的 wheel 逐个解压进 site-packages。
@@ -200,9 +208,22 @@ namespace OfficeAgent.Boot
             {
                 if (!f.EndsWith(".whl", StringComparison.OrdinalIgnoreCase)) continue;
                 if (f.EndsWith(skip, StringComparison.OrdinalIgnoreCase)) continue;
+                string name = Path.GetFileName(f);
+                string expect = PayloadHashes.WheelHash(name);
+                if (expect == null)
+                {
+                    if (firstErr == null) firstErr = name + " — 不在哈希清单中（拒绝解压）";
+                    continue;
+                }
+                string miss = CheckPayload(f, expect);
+                if (miss != null)
+                {
+                    if (firstErr == null) firstErr = miss;
+                    continue;
+                }
                 string err = Unzip.Extract(f, site, 180000);
                 if (err == null) ok++;
-                else if (firstErr == null) firstErr = Path.GetFileName(f) + " — " + err;
+                else if (firstErr == null) firstErr = name + " — " + err;
             }
             if (ok == 0) return firstErr == null ? "store\\wheels 下没有可解压的 wheel" : firstErr;
             // 部分失败也返回错误：让引导器报红，用户重跑 /fix 即可（解压幂等）

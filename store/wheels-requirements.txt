@@ -14,4 +14,4 @@ lxml==4.9.3
 Pillow==9.5.0
 pypdf==3.17.4
 charset-normalizer==3.3.2
-xlsxwriter==3.2.9
+xlsxwriter==3.3.5
